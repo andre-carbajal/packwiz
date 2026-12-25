@@ -68,10 +68,7 @@ var exportCmd = &cobra.Command{
 		}
 		mods = mods[:i]
 
-		allowOverrides := viper.GetBool("curseforge.export.allow-overrides")
-		if err := core.ValidatePlatformReferences(mods, "curseforge", allowOverrides); err != nil {
-			return err
-		}
+		core.ValidatePlatformReferences(mods, "curseforge")
 
 		var exportData cfExportData
 		exportDataUnparsed, ok := pack.Export["curseforge"]
@@ -150,7 +147,7 @@ var exportCmd = &cobra.Command{
 				return fmt.Errorf("error creating mod list: %w", err)
 			}
 
-			if err := cmdshared.AddNonMetafileOverrides(&index, exp); err != nil {
+			if err := cmdshared.AddCurseForgeOverrides(&index, exp, side); err != nil {
 				return err
 			}
 
@@ -206,8 +203,6 @@ func createModlist(zw *zip.Writer, mods []*core.Mod) error {
 
 func init() {
 	curseforgeCmd.AddCommand(exportCmd)
-	exportCmd.Flags().Bool("allow-overrides", false, "Allow files without CurseForge references (may be rejected)")
-	_ = viper.BindPFlag("curseforge.export.allow-overrides", exportCmd.Flags().Lookup("allow-overrides"))
 
 	exportCmd.Flags().StringP("side", "s", "client", "The side to export mods with")
 	_ = viper.BindPFlag("curseforge.export.side", exportCmd.Flags().Lookup("side"))

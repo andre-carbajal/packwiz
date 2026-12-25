@@ -89,7 +89,7 @@ func mrExportFixture(t *testing.T, mod *core.Mod) (string, string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Chdir(root)
-	values := map[string]any{"pack-file": filepath.Join(root, "pack.toml"), "cache.directory": t.TempDir(), "modrinth.export.output": filepath.Join(t.TempDir(), "pack.mrpack"), "modrinth.export.restrictDomains": true, "modrinth.export.allow-overrides": false}
+	values := map[string]any{"pack-file": filepath.Join(root, "pack.toml"), "cache.directory": t.TempDir(), "modrinth.export.output": filepath.Join(t.TempDir(), "pack.mrpack"), "modrinth.export.restrictDomains": true}
 	for key, value := range values {
 		old := viper.Get(key)
 		viper.Set(key, value)
@@ -172,29 +172,20 @@ func TestModrinthExportUsesNativeLinkedFile(t *testing.T) {
 	}
 }
 
-func TestModrinthStrictExportPreservesExistingOutput(t *testing.T) {
+func TestModrinthExportBundlesOverrides(t *testing.T) {
 	identity := mrTestIdentity("artifact")
 	mod := core.Mod{Name: "External", FileName: "external.jar", Download: core.ModDownload{URL: "https://outside.test/file.jar", HashFormat: "sha512", Hash: identity.Hashes["sha512"]}}
 	_, output := mrExportFixture(t, &mod)
 	if err := os.WriteFile(output, []byte("keep me"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	err := exportCmd.RunE(exportCmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "External") {
-		t.Fatalf("strict error: %v", err)
-	}
-	kept, _ := os.ReadFile(output)
-	if string(kept) != "keep me" {
-		t.Fatal("output was overwritten")
-	}
-	viper.Set("modrinth.export.allow-overrides", true)
 	httpmock.Activate()
 	defer httpmock.DeactivateAndReset()
 	httpmock.RegisterResponder("GET", mod.Download.URL, httpmock.NewStringResponder(503, "failure"))
 	if err := exportCmd.RunE(exportCmd, nil); err == nil {
 		t.Fatal("download should fail")
 	}
-	kept, _ = os.ReadFile(output)
+	kept, _ := os.ReadFile(output)
 	if string(kept) != "keep me" {
 		t.Fatal("download failure overwrote output")
 	}
@@ -218,7 +209,7 @@ func TestModrinthStrictExportPreservesExistingOutput(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("explicit override was not bundled")
+	t.Fatal("override was not bundled")
 }
 
 func TestPlatformExportModRejectsStaleReference(t *testing.T) {

@@ -63,16 +63,24 @@ func AddToZip(dl core.CompletedDownload, exp *zip.Writer, dir string, index *cor
 
 // AddNonMetafileOverrides saves all non-metadata files into an overrides folder in the zip
 func AddNonMetafileOverrides(index *core.Index, exp *zip.Writer) error {
-	return addNonMetafileOverrides(index, exp, false)
+	return addNonMetafileOverrides(index, exp, false, false)
+}
+
+// AddCurseForgeOverrides saves all non-metadata files into an overrides folder in the zip
+// and generates overrides/server-icon.png from icon.png when exporting for server or universal sides.
+func AddCurseForgeOverrides(index *core.Index, exp *zip.Writer, side string) error {
+	includeServerIcon := side == core.ServerSide || side == core.UniversalSide
+	return addNonMetafileOverrides(index, exp, false, includeServerIcon)
 }
 
 // AddModrinthOverrides also restores Modrinth's client/server override layers
-// stored under .packwiz-mrpack in the source pack.
+// stored under .packwiz-mrpack in the source pack, and generates
+// server-overrides/server-icon.png from icon.png if no server-icon.png exists.
 func AddModrinthOverrides(index *core.Index, exp *zip.Writer) error {
-	return addNonMetafileOverrides(index, exp, true)
+	return addNonMetafileOverrides(index, exp, true, true)
 }
 
-func addNonMetafileOverrides(index *core.Index, exp *zip.Writer, modrinthLayers bool) error {
+func addNonMetafileOverrides(index *core.Index, exp *zip.Writer, modrinthLayers bool, includeServerIcon bool) error {
 	written := make(map[string]struct{})
 	for p, v := range index.Files {
 		if v.IsMetaFile() {
@@ -107,7 +115,19 @@ func addNonMetafileOverrides(index *core.Index, exp *zip.Writer, modrinthLayers 
 			written[archivePath] = struct{}{}
 		}
 	}
-	return addStoredMRPackOverrides(index, exp, modrinthLayers, written)
+	if err := addStoredMRPackOverrides(index, exp, modrinthLayers, written); err != nil {
+		return err
+	}
+	if includeServerIcon {
+		archivePath := "overrides/server-icon.png"
+		if modrinthLayers {
+			archivePath = "server-overrides/server-icon.png"
+		}
+		if err := addServerIcon(index, exp, archivePath, written); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func addStoredMRPackOverrides(index *core.Index, exp *zip.Writer, modrinthLayers bool, written map[string]struct{}) error {

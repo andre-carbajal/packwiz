@@ -56,10 +56,7 @@ var exportCmd = &cobra.Command{
 			return fmt.Errorf("error reading mod metadata: %w", err)
 		}
 
-		allowOverrides := viper.GetBool("modrinth.export.allow-overrides")
-		if err := core.ValidatePlatformReferences(mods, "modrinth", allowOverrides); err != nil {
-			return err
-		}
+		core.ValidatePlatformReferences(mods, "modrinth")
 		for i, mod := range mods {
 			if err := validatePackEnvironment(getModrinthEnvironment(mod)); err != nil {
 				return fmt.Errorf("invalid environment for %s: %w", mod.Name, err)
@@ -82,7 +79,7 @@ var exportCmd = &cobra.Command{
 
 			fmt.Printf("Retrieving %v external files...\n", len(mods))
 
-			restrictDomains := viper.GetBool("modrinth.export.restrictDomains")
+			restrictDomains := shouldRestrictDomains(cmd)
 
 			for _, mod := range mods {
 				if !canBeIncludedDirectly(mod, restrictDomains) {
@@ -147,7 +144,7 @@ var exportCmd = &cobra.Command{
 					fmt.Printf("%s (%s) added to manifest\n", dl.Mod.Name, dl.Mod.FileName)
 				} else {
 					if dl.Mod.Environment != nil && (env.Client == "optional" || env.Server == "optional" || (env.Client == "unsupported" && env.Server == "unsupported")) {
-						return fmt.Errorf("cannot bundle %s into overrides without losing its Modrinth environment; allow its download domain with --restrictDomains=false", dl.Mod.Name)
+						return fmt.Errorf("cannot bundle %s into overrides without losing its Modrinth environment; allow its download domain with --restrict-domains=false", dl.Mod.Name)
 					}
 					zipDir := modrinthOverrideDir(dl.Mod)
 					if err := cmdshared.AddToZip(dl, exp, zipDir, &index); err != nil {
@@ -277,12 +274,40 @@ func canBeIncludedDirectly(mod *core.Mod, restrictDomains bool) bool {
 	return false
 }
 
+func shouldRestrictDomains(cmd *cobra.Command) bool {
+	if cmd != nil {
+		if f := cmd.Flags().Lookup("restrict-domains"); f != nil && f.Changed {
+			if v, err := cmd.Flags().GetBool("restrict-domains"); err == nil {
+				return v
+			}
+		}
+		if f := cmd.Flags().Lookup("restrictDomains"); f != nil && f.Changed {
+			if v, err := cmd.Flags().GetBool("restrictDomains"); err == nil {
+				return v
+			}
+		}
+	}
+	if viper.IsSet("modrinth.export.restrict-domains") {
+		return viper.GetBool("modrinth.export.restrict-domains")
+	}
+	if viper.IsSet("modrinth.export.restrictDomains") {
+		return viper.GetBool("modrinth.export.restrictDomains")
+	}
+	return true
+}
+
+// ShouldRestrictDomains returns the resolved value of the --restrict-domains flag/config.
+func ShouldRestrictDomains(cmd *cobra.Command) bool {
+	return shouldRestrictDomains(cmd)
+}
+
 func init() {
 	modrinthCmd.AddCommand(exportCmd)
-	exportCmd.Flags().Bool("allow-overrides", false, "Allow files without Modrinth references (may be rejected)")
-	_ = viper.BindPFlag("modrinth.export.allow-overrides", exportCmd.Flags().Lookup("allow-overrides"))
+	exportCmd.Flags().Bool("restrict-domains", true, "Restricts domains to those allowed by modrinth.com")
+	_ = viper.BindPFlag("modrinth.export.restrict-domains", exportCmd.Flags().Lookup("restrict-domains"))
+	viper.RegisterAlias("modrinth.export.restrictDomains", "modrinth.export.restrict-domains")
 	exportCmd.Flags().Bool("restrictDomains", true, "Restricts domains to those allowed by modrinth.com")
+	_ = exportCmd.Flags().MarkDeprecated("restrictDomains", "use --restrict-domains instead")
 	exportCmd.Flags().StringP("output", "o", "", "The file or directory to export the modpack to")
-	_ = viper.BindPFlag("modrinth.export.restrictDomains", exportCmd.Flags().Lookup("restrictDomains"))
 	_ = viper.BindPFlag("modrinth.export.output", exportCmd.Flags().Lookup("output"))
 }

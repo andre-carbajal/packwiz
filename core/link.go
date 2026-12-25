@@ -211,7 +211,7 @@ func ResetSecondaryReferences(m *Mod, source string) {
 	AutoLinkMod(m)
 }
 
-func ValidatePlatformReferences(mods []*Mod, target string, allowOverrides bool) error {
+func ValidatePlatformReferences(mods []*Mod, target string) {
 	var missing []string
 	for _, mod := range mods {
 		if _, ok := mod.GetParsedUpdateData(target); !ok {
@@ -219,15 +219,10 @@ func ValidatePlatformReferences(mods []*Mod, target string, allowOverrides bool)
 		}
 	}
 	if len(missing) == 0 {
-		return nil
+		return
 	}
 	sort.Strings(missing)
-	message := fmt.Sprintf("missing %s references: %s", target, strings.Join(missing, ", "))
-	if !allowOverrides {
-		return fmt.Errorf("%s; run packwiz link --all or explicitly use --allow-overrides", message)
-	}
-	fmt.Printf("Warning: %s; external files may be rejected by the platform.\n", message)
-	return nil
+	fmt.Printf("Warning: missing %s references: %s; external files may be rejected by the platform.\n", target, strings.Join(missing, ", "))
 }
 
 // WriteInstalledMod reuses an existing project's path even when platform slugs

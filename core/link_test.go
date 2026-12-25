@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,12 +95,22 @@ func TestLinkAndResetPreserveUserMetadata(t *testing.T) {
 
 func TestValidatePlatformReferences(t *testing.T) {
 	mods := []*Mod{{Name: "B"}, {Name: "A"}}
-	err := ValidatePlatformReferences(mods, "curseforge", false)
-	if err == nil || !strings.Contains(err.Error(), "A, B") {
-		t.Fatalf("missing actionable list: %v", err)
-	}
-	if err := ValidatePlatformReferences(mods, "curseforge", true); err != nil {
+	oldStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
 		t.Fatal(err)
+	}
+	os.Stdout = w
+	ValidatePlatformReferences(mods, "curseforge")
+	w.Close()
+	os.Stdout = oldStdout
+	out, err := io.ReadAll(r)
+	r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "Warning: missing curseforge references: A, B;") {
+		t.Fatalf("missing warning output: %q", string(out))
 	}
 }
 
