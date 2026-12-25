@@ -38,11 +38,11 @@ var initCmd = &cobra.Command{
 			existingPack = &pack
 		}
 
-		name, err := cmd.Flags().GetString("name")
+		name := viper.GetString("init.name")
 		if len(name) == 0 && existingPack != nil && !cmd.Flags().Changed("name") {
 			name = existingPack.Name
 		}
-		if err != nil || len(name) == 0 {
+		if len(name) == 0 {
 			// Get current file directory name
 			wd, err := os.Getwd()
 			directoryName := "."
@@ -61,22 +61,22 @@ var initCmd = &cobra.Command{
 			}
 		}
 
-		author, err := cmd.Flags().GetString("author")
+		author := viper.GetString("init.author")
 		if len(author) == 0 && existingPack != nil && !cmd.Flags().Changed("author") {
 			author = existingPack.Author
 		}
-		if err != nil || len(author) == 0 {
+		if len(author) == 0 {
 			author, err = initReadValue("Author: ", "")
 			if err != nil {
 				return fmt.Errorf("failed to read author: %w", err)
 			}
 		}
 
-		version, err := cmd.Flags().GetString("version")
+		version := viper.GetString("init.version")
 		if len(version) == 0 && existingPack != nil && !cmd.Flags().Changed("version") {
 			version = existingPack.Version
 		}
-		if err != nil || len(version) == 0 {
+		if len(version) == 0 {
 			version, err = initReadValue("Version [1.0.0]: ", "1.0.0")
 			if err != nil {
 				return fmt.Errorf("failed to read version: %w", err)
@@ -133,12 +133,9 @@ var initCmd = &cobra.Command{
 				if err != nil {
 					return fmt.Errorf("error loading %s versions: %w", loader.FriendlyName, err)
 				}
-				componentVersion := viper.GetString("init." + loader.Name + "-version")
-				if len(componentVersion) == 0 && existingPack != nil && !cmd.Flags().Changed(loader.Name+"-version") && !viper.GetBool("init."+loader.Name+"-latest") {
-					componentVersion = existingPack.Versions[loader.Name]
-				}
+				componentVersion, useLatest := ResolveInitLoaderVersion(cmd, loader.Name, existingPack)
 				if len(componentVersion) == 0 {
-					if viper.GetBool("init." + loader.Name + "-latest") {
+					if useLatest {
 						componentVersion = versionData.Latest
 					} else {
 						componentVersion, err = initReadValue(loader.FriendlyName+" version ["+versionData.Latest+"]: ", versionData.Latest)
@@ -239,12 +236,41 @@ func existingPackLoaderDefaults(pack core.Pack) (string, map[string]string) {
 	return "none", versions
 }
 
+// ResolveInitLoaderVersion resolves the requested loader version and latest flag for a loader,
+// supporting both the unified --loader-version/--loader-latest flags and deprecated per-loader flags.
+func ResolveInitLoaderVersion(cmd *cobra.Command, loaderName string, existingPack *core.Pack) (componentVersion string, useLatest bool) {
+	loaderVersionChanged := cmd != nil && cmd.Flags().Changed("loader-version")
+	legacyVersionChanged := cmd != nil && cmd.Flags().Changed(loaderName+"-version")
+	versionFlagChanged := loaderVersionChanged || legacyVersionChanged
+
+	useLatest = viper.GetBool("init.loader-latest") || viper.GetBool("init."+loaderName+"-latest")
+
+	if loaderVersionChanged {
+		componentVersion = viper.GetString("init.loader-version")
+	} else if legacyVersionChanged {
+		componentVersion = viper.GetString("init." + loaderName + "-version")
+	} else {
+		componentVersion = viper.GetString("init.loader-version")
+		if len(componentVersion) == 0 {
+			componentVersion = viper.GetString("init." + loaderName + "-version")
+		}
+	}
+
+	if len(componentVersion) == 0 && existingPack != nil && !versionFlagChanged && !useLatest {
+		componentVersion = existingPack.Versions[loaderName]
+	}
+	return componentVersion, useLatest
+}
+
 func init() {
 	rootCmd.AddCommand(initCmd)
 
 	initCmd.Flags().String("name", "", "The name of the modpack (omit to define interactively)")
+	_ = viper.BindPFlag("init.name", initCmd.Flags().Lookup("name"))
 	initCmd.Flags().String("author", "", "The author of the modpack (omit to define interactively)")
+	_ = viper.BindPFlag("init.author", initCmd.Flags().Lookup("author"))
 	initCmd.Flags().String("version", "", "The version of the modpack (omit to define interactively)")
+	_ = viper.BindPFlag("init.version", initCmd.Flags().Lookup("version"))
 	initCmd.Flags().String("index-file", "index.toml", "The index file to use")
 	_ = viper.BindPFlag("init.index-file", initCmd.Flags().Lookup("index-file"))
 	initCmd.Flags().String("mc-version", "", "The Minecraft version to use (omit to define interactively)")
@@ -257,13 +283,22 @@ func init() {
 	_ = viper.BindPFlag("init.reinit", initCmd.Flags().Lookup("reinit"))
 	initCmd.Flags().String("modloader", "", "The mod loader to use (omit to define interactively)")
 	_ = viper.BindPFlag("init.modloader", initCmd.Flags().Lookup("modloader"))
+	initCmd.Flags().String("loader-version", "", "The mod loader version to use (omit to define interactively)")
+	_ = viper.BindPFlag("init.loader-version", initCmd.Flags().Lookup("loader-version"))
+	initCmd.Flags().Bool("loader-latest", false, "Automatically select the latest version of the selected mod loader")
+	_ = viper.BindPFlag("init.loader-latest", initCmd.Flags().Lookup("loader-latest"))
 
-	// ok this is epic
+	// Deprecated per-loader flags kept for backward compatibility
 	for _, loader := range core.ModLoaders {
-		initCmd.Flags().String(loader.Name+"-version", "", "The "+loader.FriendlyName+" version to use (omit to define interactively)")
-		_ = viper.BindPFlag("init."+loader.Name+"-version", initCmd.Flags().Lookup(loader.Name+"-version"))
-		initCmd.Flags().Bool(loader.Name+"-latest", false, "Automatically select the latest version of "+loader.FriendlyName)
-		_ = viper.BindPFlag("init."+loader.Name+"-latest", initCmd.Flags().Lookup(loader.Name+"-latest"))
+		versionFlag := loader.Name + "-version"
+		initCmd.Flags().String(versionFlag, "", "The "+loader.FriendlyName+" version to use (omit to define interactively)")
+		_ = viper.BindPFlag("init."+versionFlag, initCmd.Flags().Lookup(versionFlag))
+		_ = initCmd.Flags().MarkDeprecated(versionFlag, "use --loader-version with --modloader instead")
+
+		latestFlag := loader.Name + "-latest"
+		initCmd.Flags().Bool(latestFlag, false, "Automatically select the latest version of "+loader.FriendlyName)
+		_ = viper.BindPFlag("init."+latestFlag, initCmd.Flags().Lookup(latestFlag))
+		_ = initCmd.Flags().MarkDeprecated(latestFlag, "use --loader-latest with --modloader instead")
 	}
 }
 

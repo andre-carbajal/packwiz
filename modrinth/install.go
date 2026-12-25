@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	modrinthApi "codeberg.org/theepicblock/go-modrinth/modrinth"
+	"github.com/andre-carbajal/packwiz/cmd"
 	"github.com/andre-carbajal/packwiz/cmdshared"
 	"github.com/spf13/viper"
 
@@ -449,8 +450,26 @@ var projectIDFlag string
 var versionIDFlag string
 var versionFilenameFlag string
 
+func isModrinthURL(rawURL string) bool {
+	return urlRegexes[0].MatchString(rawURL) || urlRegexes[1].MatchString(rawURL)
+}
+
+func modrinthProjectURL(mod core.Mod, _ core.Pack) (string, error) {
+	updateData, ok := mod.GetParsedUpdateData("modrinth")
+	if !ok {
+		return "", fmt.Errorf("can't find Modrinth update metadata for this file")
+	}
+	mrData, ok := updateData.(mrUpdateData)
+	if !ok || mrData.ProjectID == "" {
+		return "", fmt.Errorf("invalid Modrinth update metadata for this file")
+	}
+	return "https://modrinth.com/project/" + mrData.ProjectID, nil
+}
+
 func init() {
 	modrinthCmd.AddCommand(installCmd)
+	cmd.RegisterURLHandler("modrinth", isModrinthURL, installCmd.RunE)
+	cmd.RegisterOpener("modrinth", modrinthProjectURL)
 
 	installCmd.Flags().StringVar(&projectIDFlag, "project-id", "", "The Modrinth project ID to use")
 	installCmd.Flags().StringVar(&versionIDFlag, "version-id", "", "The Modrinth version ID to use")

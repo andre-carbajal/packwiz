@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/andre-carbajal/packwiz/cmd"
 	"github.com/andre-carbajal/packwiz/core"
 	"github.com/dlclark/regexp2/v2"
 	"github.com/spf13/cobra"
@@ -21,7 +22,7 @@ var installCmd = &cobra.Command{
 	Use:     "add [URL|slug]",
 	Short:   "Add a project from a GitHub repository URL or slug",
 	Aliases: []string{"install", "get"},
-	Args:    cobra.ArbitraryArgs,
+	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		pack, err := core.LoadPack()
 		if err != nil {
@@ -224,8 +225,22 @@ func installRelease(repo Repo, release Release, regex string, pack core.Pack) er
 var branchFlag string
 var regexFlag string
 
+func githubProjectURL(mod core.Mod, _ core.Pack) (string, error) {
+	updateData, ok := mod.GetParsedUpdateData("github")
+	if !ok {
+		return "", fmt.Errorf("can't find GitHub update metadata for this file")
+	}
+	ghData, ok := updateData.(ghUpdateData)
+	if !ok || ghData.Slug == "" {
+		return "", fmt.Errorf("invalid GitHub update metadata for this file")
+	}
+	return "https://github.com/" + ghData.Slug, nil
+}
+
 func init() {
 	githubCmd.AddCommand(installCmd)
+	cmd.RegisterURLHandler("github", GithubRegex.MatchString, installCmd.RunE)
+	cmd.RegisterOpener("github", githubProjectURL)
 
 	installCmd.Flags().StringVar(&branchFlag, "branch", "", "The GitHub repository branch to retrieve releases for")
 	installCmd.Flags().StringVar(&regexFlag, "regex", "", "The regular expression to match releases against")

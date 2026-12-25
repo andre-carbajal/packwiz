@@ -39,11 +39,9 @@ var installCmd = &cobra.Command{
 		}
 		if !force {
 			var msg string
-			// TODO: update when github command is added
-			// TODO: make this generic?
-			//if dl.Host == "www.github.com" || dl.Host == "github.com" {
-			//	msg = "github add " + args[1]
-			//}
+			if dl.Host == "www.github.com" || dl.Host == "github.com" {
+				msg = "github add " + args[1]
+			}
 			if strings.HasSuffix(dl.Host, "modrinth.com") {
 				msg = "modrinth add " + args[1]
 			}

@@ -57,7 +57,7 @@ func pinMod(args []string, pinned bool) error {
 
 // pinCmd represents the pin command
 var pinCmd = &cobra.Command{
-	Use:     "pin",
+	Use:     "pin [name]",
 	Short:   "Pin a file so it does not get updated automatically",
 	Aliases: []string{"hold"},
 	Args:    cobra.ExactArgs(1),
@@ -68,7 +68,7 @@ var pinCmd = &cobra.Command{
 
 // unpinCmd represents the unpin command
 var unpinCmd = &cobra.Command{
-	Use:     "unpin",
+	Use:     "unpin [name]",
 	Short:   "Unpin a file so it receives updates",
 	Aliases: []string{"unhold"},
 	Args:    cobra.ExactArgs(1),

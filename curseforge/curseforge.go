@@ -22,7 +22,7 @@ import (
 var curseforgeCmd = &cobra.Command{
 	Use:     "curseforge",
 	Aliases: []string{"cf", "curse"},
-	Short:   "Manage curseforge-based mods",
+	Short:   "Manage CurseForge-based mods",
 }
 
 func init() {

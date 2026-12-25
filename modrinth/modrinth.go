@@ -21,7 +21,7 @@ import (
 var modrinthCmd = &cobra.Command{
 	Use:     "modrinth",
 	Aliases: []string{"mr"},
-	Short:   "Manage modrinth-based mods",
+	Short:   "Manage Modrinth-based mods",
 }
 
 // API metadata responses are small; the separate download path intentionally

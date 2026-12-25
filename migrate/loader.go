@@ -12,7 +12,7 @@ import (
 
 var loaderCommand = &cobra.Command{
 	Use:   "loader [version|latest|recommended]",
-	Short: "Migrate your modloader version to a newer version.",
+	Short: "Migrate your modloader version to a newer version",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		modpack, err := core.LoadPack()

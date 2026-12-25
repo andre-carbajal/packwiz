@@ -4,17 +4,31 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/andre-carbajal/packwiz/cmd"
 	"github.com/andre-carbajal/packwiz/core"
 	"github.com/skratchdot/open-golang/open"
 	"github.com/spf13/cobra"
 )
 
+func curseforgeProjectURL(mod core.Mod, _ core.Pack) (string, error) {
+	updateData, ok := mod.GetParsedUpdateData("curseforge")
+	if !ok {
+		return "", fmt.Errorf("can't find CurseForge update metadata for this file")
+	}
+	cfData, ok := updateData.(cfUpdateData)
+	if !ok {
+		return "", fmt.Errorf("invalid CurseForge update metadata for this file")
+	}
+	return "https://www.curseforge.com/projects/" + strconv.FormatUint(uint64(cfData.ProjectID), 10), nil
+}
+
 // openCmd represents the open command
 var openCmd = &cobra.Command{
-	Use:     "open [name]",
-	Short:   "Open the project page for a CurseForge file in your browser",
-	Aliases: []string{"doc"},
-	Args:    cobra.ExactArgs(1),
+	Use:        "open [name]",
+	Short:      "Open the project page for a CurseForge file in your browser",
+	Deprecated: "use 'packwiz open' instead",
+	Aliases:    []string{"doc"},
+	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		fmt.Println("Loading modpack...")
 		pack, err := core.LoadPack()
@@ -34,13 +48,11 @@ var openCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("failed to load mod metadata: %w", err)
 		}
-		updateData, ok := modData.GetParsedUpdateData("curseforge")
-		if !ok {
-			return fmt.Errorf("can't find CurseForge update metadata for this file")
+		url, err := curseforgeProjectURL(modData, pack)
+		if err != nil {
+			return err
 		}
-		cfUpdateData := updateData.(cfUpdateData)
 		fmt.Println("Opening browser...")
-		url := "https://www.curseforge.com/projects/" + strconv.FormatUint(uint64(cfUpdateData.ProjectID), 10)
 		err = open.Start(url)
 		if err != nil {
 			fmt.Println("Opening page failed, direct link:")
@@ -52,4 +64,5 @@ var openCmd = &cobra.Command{
 
 func init() {
 	curseforgeCmd.AddCommand(openCmd)
+	cmd.RegisterOpener("curseforge", curseforgeProjectURL)
 }

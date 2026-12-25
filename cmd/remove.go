@@ -10,7 +10,7 @@ import (
 
 // removeCmd represents the remove command
 var removeCmd = &cobra.Command{
-	Use:     "remove",
+	Use:     "remove [name]",
 	Short:   "Remove an external file from the modpack; equivalent to manually removing the file and running packwiz refresh",
 	Aliases: []string{"delete", "uninstall", "rm"},
 	Args:    cobra.ExactArgs(1),

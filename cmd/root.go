@@ -18,11 +18,17 @@ var cfgFile string
 
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
-	Use:   "packwiz",
-	Short: "A command line tool for creating Minecraft modpacks",
+	Use:          "packwiz",
+	Short:        "A command line tool for creating Minecraft modpacks",
+	SilenceUsage: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		return initConfig()
 	},
+}
+
+// RootCmd returns the root Cobra command.
+func RootCmd() *cobra.Command {
+	return rootCmd
 }
 
 // Execute starts the root command for packwiz

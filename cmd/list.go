@@ -38,8 +38,7 @@ var listCmd = &cobra.Command{
 		}
 
 		// Filter mods by side
-		if viper.IsSet("list.side") {
-			side := viper.GetString("list.side")
+		if side := strings.TrimSpace(viper.GetString("list.side")); side != "" {
 			if side != core.UniversalSide && side != core.ServerSide && side != core.ClientSide {
 				return fmt.Errorf("invalid side %q, must be one of client, server, or both (default)", side)
 			}
@@ -71,11 +70,13 @@ var listCmd = &cobra.Command{
 	},
 }
 
+// FormatListItem formats a single mod entry for the list command.
+func FormatListItem(mod *core.Mod, showVersion, showSlug, showProvider bool) string {
+	return formatListItem(mod, showVersion, showSlug, showProvider)
+}
+
 func formatListItem(mod *core.Mod, showVersion, showSlug, showProvider bool) string {
 	output := mod.Name
-	if showVersion {
-		output = fmt.Sprintf("%s (%s)", mod.Name, mod.FileName)
-	}
 	if showSlug {
 		metaPath := mod.GetFilePath()
 		if metaPath == "" {
@@ -86,17 +87,46 @@ func formatListItem(mod *core.Mod, showVersion, showSlug, showProvider bool) str
 			output = strings.TrimSuffix(output, core.MetaExtensionOld)
 		}
 	}
+	if showVersion && output != "" {
+		output = fmt.Sprintf("%s (%s)", output, mod.FileName)
+	}
 	if !showProvider {
 		return output
 	}
 
-	provider := "Unknown"
-	if strings.Contains(mod.Download.URL, "cdn.modrinth.com") {
-		provider = "Modrinth"
-	} else if mod.Download.Mode == core.ModeCF {
-		provider = "CurseForge"
+	return fmt.Sprintf("%s: %s", detectModProvider(mod), output)
+}
+
+func detectModProvider(mod *core.Mod) string {
+	switch mod.UpdateSource {
+	case "modrinth":
+		return "Modrinth"
+	case "curseforge":
+		return "CurseForge"
+	case "github":
+		return "GitHub"
 	}
-	return fmt.Sprintf("%s: %s", provider, output)
+
+	if _, ok := mod.Update["modrinth"]; ok {
+		return "Modrinth"
+	}
+	if _, ok := mod.Update["curseforge"]; ok {
+		return "CurseForge"
+	}
+	if _, ok := mod.Update["github"]; ok {
+		return "GitHub"
+	}
+
+	if mod.Download.Mode == core.ModeCF {
+		return "CurseForge"
+	}
+	if strings.Contains(mod.Download.URL, "cdn.modrinth.com") {
+		return "Modrinth"
+	}
+	if strings.TrimSpace(mod.Download.URL) != "" {
+		return "URL"
+	}
+	return "Unknown"
 }
 
 func filterModsByPinStatus(mods []*core.Mod, showPinned, showUnpinned bool) ([]*core.Mod, error) {
@@ -127,6 +157,7 @@ func init() {
 	_ = viper.BindPFlag("list.pinned", listCmd.Flags().Lookup("pinned"))
 	listCmd.Flags().Bool("unpinned", false, "Show only unpinned mods")
 	_ = viper.BindPFlag("list.unpinned", listCmd.Flags().Lookup("unpinned"))
+	listCmd.MarkFlagsMutuallyExclusive("pinned", "unpinned")
 	listCmd.Flags().BoolP("slug", "g", false, "List as slugs (file ids)")
 	_ = viper.BindPFlag("list.slug", listCmd.Flags().Lookup("slug"))
 	listCmd.Flags().BoolP("provider", "p", false, "List with mod provider")

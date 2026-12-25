@@ -8,12 +8,11 @@ import (
 	"github.com/andre-carbajal/packwiz/cmdshared"
 	"github.com/andre-carbajal/packwiz/core"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 )
 
 var minecraftCommand = &cobra.Command{
 	Use:     "minecraft [version]",
-	Short:   "Migrate your Minecraft version to a newer version.",
+	Short:   "Migrate your Minecraft version to a newer version",
 	Aliases: []string{"mc"},
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -67,8 +66,7 @@ var minecraftCommand = &cobra.Command{
 		}
 		if updateMods {
 			// Run the update command
-			viper.Set("update.all", true)
-			if err := packCmd.UpdateCmd.RunE(packCmd.UpdateCmd, []string{}); err != nil {
+			if err := packCmd.RunUpdate(true, ""); err != nil {
 				return err
 			}
 		}

@@ -13,11 +13,15 @@ import (
 )
 
 var acceptableVersionsCommand = &cobra.Command{
-	Use:     "acceptable-versions",
-	Short:   "Manage your pack's acceptable Minecraft versions. This must be a comma seperated list of Minecraft versions, e.g. 1.16.3,1.16.4,1.16.5",
+	Use:     "acceptable-versions [versions]",
+	Short:   "Manage your pack's acceptable Minecraft versions",
+	Long:    "Manage your pack's acceptable Minecraft versions. Pass a comma-separated list of Minecraft versions (e.g. 1.16.3,1.16.4,1.16.5) to set the list, or use --add / --remove to modify a single version.",
 	Aliases: []string{"av"},
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if flagAdd && flagRemove {
+			return fmt.Errorf("cannot specify both --add and --remove flags")
+		}
 		modpack, err := core.LoadPack()
 		if err != nil {
 			// Check if it's a no such file or directory error
@@ -144,4 +148,5 @@ func init() {
 	// Add and remove flags for adding or removing specific versions
 	acceptableVersionsCommand.Flags().BoolVarP(&flagAdd, "add", "a", false, "Add a version to the list")
 	acceptableVersionsCommand.Flags().BoolVarP(&flagRemove, "remove", "r", false, "Remove a version from the list")
+	acceptableVersionsCommand.MarkFlagsMutuallyExclusive("add", "remove")
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/andre-carbajal/packwiz/cmd"
 	"github.com/andre-carbajal/packwiz/cmdshared"
 	"github.com/sahilm/fuzzy"
 	"github.com/spf13/viper"
@@ -51,9 +52,15 @@ var installCmd = &cobra.Command{
 		var slug string
 		if fileIDFlag != 0 {
 			fileID = fileIDFlag
+			if len(args) != 0 {
+				return errors.New("--file-id cannot be used with a separately specified URL/slug/search term")
+			}
 		}
 		if addonIDFlag != 0 {
 			modID = addonIDFlag
+			if len(args) != 0 {
+				return errors.New("--addon-id cannot be used with a separately specified URL/slug/search term")
+			}
 		}
 		if (len(args) == 0 || len(args[0]) == 0) && modID == 0 {
 			return errors.New("you must specify a project; use the ID flags or pass a URL, slug, or search term")
@@ -384,8 +391,13 @@ var fileIDFlag uint32
 var gameFlag string
 var categoryFlag string
 
+func isCurseForgeURL(rawURL string) bool {
+	return urlRegexes[0].MatchString(rawURL) || urlRegexes[1].MatchString(rawURL)
+}
+
 func init() {
 	curseforgeCmd.AddCommand(installCmd)
+	cmd.RegisterURLHandler("curseforge", isCurseForgeURL, installCmd.RunE)
 
 	installCmd.Flags().Uint32Var(&addonIDFlag, "addon-id", 0, "The CurseForge project ID to use")
 	installCmd.Flags().Uint32Var(&fileIDFlag, "file-id", 0, "The CurseForge file ID to use")

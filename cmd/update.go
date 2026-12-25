@@ -16,21 +16,31 @@ var UpdateCmd = &cobra.Command{
 	Aliases: []string{"upgrade"},
 	Args:    cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		// TODO: --check flag?
-		// TODO: specify multiple files to update at once?
-
-		fmt.Println("Loading modpack...")
-		pack, err := core.LoadPack()
-		if err != nil {
-			return fmt.Errorf("failed to load modpack: %w", err)
+		modName := ""
+		if len(args) > 0 {
+			modName = args[0]
 		}
-		index, err := pack.LoadIndex()
-		if err != nil {
-			return fmt.Errorf("failed to load index: %w", err)
-		}
+		return RunUpdate(viper.GetBool("update.all"), modName)
+	},
+}
 
-		var singleUpdatedName string
-		if viper.GetBool("update.all") {
+// RunUpdate updates either all external files in the modpack or a single named file.
+func RunUpdate(all bool, modName string) error {
+	// TODO: --check flag?
+	// TODO: specify multiple files to update at once?
+
+	fmt.Println("Loading modpack...")
+	pack, err := core.LoadPack()
+	if err != nil {
+		return fmt.Errorf("failed to load modpack: %w", err)
+	}
+	index, err := pack.LoadIndex()
+	if err != nil {
+		return fmt.Errorf("failed to load index: %w", err)
+	}
+
+	var singleUpdatedName string
+	if all {
 			filesWithUpdater := make(map[string][]*core.Mod)
 			fmt.Println("Reading metadata files...")
 			mods, err := index.LoadAllMods()
@@ -118,10 +128,10 @@ var UpdateCmd = &cobra.Command{
 				}
 			}
 		} else {
-			if len(args) < 1 || len(args[0]) == 0 {
+			if len(modName) == 0 {
 				return fmt.Errorf("must specify a valid file, or use the --all flag")
 			}
-			modPath, ok := index.FindMod(args[0])
+			modPath, ok := index.FindMod(modName)
 			if !ok {
 				return fmt.Errorf("can't find this file; run packwiz refresh and use the name of the .pw.toml file (defaults to the project slug)")
 			}
@@ -182,13 +192,12 @@ var UpdateCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("failed to write pack: %w", err)
 		}
-		if viper.GetBool("update.all") {
+		if all {
 			fmt.Println("Files updated!")
 		} else {
 			fmt.Printf("\"%s\" updated!\n", singleUpdatedName)
 		}
 		return nil
-	},
 }
 
 func init() {
