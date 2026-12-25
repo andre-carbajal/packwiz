@@ -93,6 +93,6 @@ official [packwiz-installer guide](https://packwiz.infra.link/tutorials/installi
 
 ## Building from source
 
-Building packwiz requires Go 1.26.8 or newer. Local builds need `CURSEFORGE_API_KEY` for CurseForge API requests,
+Building packwiz requires Go 1.27.5 or newer. Local builds need `CURSEFORGE_API_KEY` for CurseForge API requests,
 including some cross-platform link lookups. Official release and snapshot binaries embed a key configured at build time;
 a key in a distributed binary can be extracted and must be treated as public, not as a secret.
