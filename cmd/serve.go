@@ -2,28 +2,225 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/andre-carbajal/packwiz/core"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
-var refreshMutex sync.RWMutex
-
 //go:embed serve-templates/index.html
 var indexPage string
+
+type indexPageData struct {
+	Host         string
+	Port         string
+	PackFileName string
+}
+
+type packServer struct {
+	mu           sync.RWMutex
+	pack         core.Pack
+	index        core.Index
+	packServeDir string
+	packFileName string
+	refresh      bool
+	indexPage    []byte
+}
+
+func newPackServer(pack core.Pack, index core.Index, packFile, host, port string, refresh bool) (*packServer, error) {
+	packServeDir := filepath.Dir(packFile)
+	packFileName := filepath.Base(packFile)
+
+	t, err := template.New("index-page").Parse(indexPage)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse index page template: %w", err)
+	}
+
+	indexPageBuf := new(bytes.Buffer)
+	err = t.Execute(indexPageBuf, indexPageData{
+		Host:         serveDisplayHost(host),
+		Port:         port,
+		PackFileName: packFileName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to render index page template: %w", err)
+	}
+
+	return &packServer{
+		pack:         pack,
+		index:        index,
+		packServeDir: packServeDir,
+		packFileName: packFileName,
+		refresh:      refresh,
+		indexPage:    indexPageBuf.Bytes(),
+	}, nil
+}
+
+func allowReadOnlyMethods(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet && req.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+func newBasicServeHandler(packFile string) http.Handler {
+	packServeDir := filepath.Dir(packFile)
+	return allowReadOnlyMethods(http.FileServer(http.Dir(packServeDir)))
+}
+
+func (s *packServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+
+	if req.URL.Path == "/" {
+		http.ServeContent(w, req, "index.html", time.Time{}, bytes.NewReader(s.indexPage))
+		return
+	}
+
+	// Relative to pack.toml
+	urlPath := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(req.URL.Path, "/")), "/")
+	if urlPath == "" {
+		http.NotFound(w, req)
+		return
+	}
+
+	destPath := filepath.Join(s.packServeDir, filepath.FromSlash(urlPath))
+
+	if urlPath == s.packFileName { // Only need to compare name - already relative to pack.toml
+		if s.refresh {
+			// Get write lock to do a refresh
+			s.mu.Lock()
+			// Reload pack and index (might have changed on disk)
+			err := doServeRefresh(&s.pack, &s.index)
+			s.mu.Unlock()
+			if err != nil {
+				fmt.Println("Failed to refresh pack", err)
+				http.Error(w, "Failed to refresh pack", http.StatusInternalServerError)
+				return
+			}
+		}
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+	} else {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+
+		indexURLPath, ok := indexFileURLPath(s.packServeDir, s.pack.Index.File)
+		if !ok || urlPath != indexURLPath {
+			lookupPath := destPath
+			if filepath.IsAbs(s.pack.Index.File) && !filepath.IsAbs(lookupPath) {
+				if absPath, err := filepath.Abs(lookupPath); err == nil {
+					lookupPath = absPath
+				}
+			}
+			// Relativisation needs to be done using filepath, as path doesn't have Rel!
+			// Relative to index.toml ("pack root")
+			indexRelPath, err := s.index.RelIndexPath(lookupPath)
+			if err != nil {
+				fmt.Println("Failed to parse path", err)
+				http.Error(w, "Invalid path", http.StatusBadRequest)
+				return
+			}
+			// Only allow indexed files
+			if _, found := s.index.Files[indexRelPath]; !found {
+				fmt.Printf("File not found: %s\n", destPath)
+				http.NotFound(w, req)
+				return
+			}
+		}
+	}
+
+	serveLocalFile(w, req, destPath)
+}
+
+func serveLocalFile(w http.ResponseWriter, req *http.Request, destPath string) {
+	f, err := os.Open(destPath)
+	if err != nil {
+		fmt.Printf("Error reading file %q: %s\n", destPath, err)
+		if os.IsNotExist(err) {
+			http.NotFound(w, req)
+		} else {
+			http.Error(w, "Failed to read file", http.StatusInternalServerError)
+		}
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		fmt.Printf("Error reading file %q: %s\n", destPath, err)
+		http.Error(w, "Failed to read file", http.StatusInternalServerError)
+		return
+	}
+	if info.IsDir() {
+		http.NotFound(w, req)
+		return
+	}
+
+	http.ServeContent(w, req, info.Name(), info.ModTime(), f)
+}
+
+func indexFileURLPath(packServeDir, indexFile string) (string, bool) {
+	if indexFile == "" {
+		return "", false
+	}
+
+	absServeDir, err := filepath.Abs(packServeDir)
+	if err != nil {
+		absServeDir = filepath.Clean(packServeDir)
+	}
+
+	var fullIndexPath string
+	if filepath.IsAbs(indexFile) {
+		fullIndexPath = filepath.Clean(indexFile)
+	} else {
+		fullIndexPath = filepath.Join(absServeDir, filepath.FromSlash(indexFile))
+	}
+
+	rel, err := filepath.Rel(absServeDir, fullIndexPath)
+	if err != nil {
+		return "", false
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+func serveDisplayHost(host string) string {
+	switch host {
+	case "", "0.0.0.0", "::":
+		return "localhost"
+	default:
+		if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+			return "[" + host + "]"
+		}
+		return host
+	}
+}
 
 // serveCmd represents the serve command
 var serveCmd = &cobra.Command{
@@ -33,12 +230,14 @@ var serveCmd = &cobra.Command{
 	Aliases: []string{"server"},
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		host := viper.GetString("serve.host")
 		port := strconv.Itoa(viper.GetInt("serve.port"))
-		address := serveAddress(viper.GetString("serve.host"), port)
-		mux := http.NewServeMux()
+		address := serveAddress(host, port)
+		packFilePath := viper.GetString("pack-file")
 
+		mux := http.NewServeMux()
 		if viper.GetBool("serve.basic") {
-			mux.Handle("/", http.FileServer(http.Dir(".")))
+			mux.Handle("/", newBasicServeHandler(packFilePath))
 		} else {
 			fmt.Println("Loading modpack...")
 			pack, err := core.LoadPack()
@@ -49,19 +248,6 @@ var serveCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("failed to load index: %w", err)
 			}
-			packServeDir := filepath.Dir(viper.GetString("pack-file"))
-			packFileName := filepath.Base(viper.GetString("pack-file"))
-
-			t, err := template.New("index-page").Parse(indexPage)
-			if err != nil {
-				return fmt.Errorf("failed to parse index page template: %w", err)
-			}
-
-			indexPageBuf := new(bytes.Buffer)
-			err = t.Execute(indexPageBuf, struct{ Port string }{Port: port})
-			if err != nil {
-				return fmt.Errorf("failed to render index page template: %w", err)
-			}
 
 			// Force-disable no-internal-hashes mode (equiv to --build flag in refresh) for serving over HTTP
 			if viper.GetBool("no-internal-hashes") {
@@ -69,84 +255,50 @@ var serveCmd = &cobra.Command{
 				viper.Set("no-internal-hashes", false)
 			}
 
-			mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
-				if req.URL.Path == "/" {
-					_, _ = w.Write(indexPageBuf.Bytes())
-					return
-				}
-
-				// Relative to pack.toml
-				urlPath := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(req.URL.Path, "/")), "/")
-				// Convert to absolute
-				destPath := filepath.Join(packServeDir, filepath.FromSlash(urlPath))
-				// Relativisation needs to be done using filepath, as path doesn't have Rel!
-				// (now using index util function)
-				// Relative to index.toml ("pack root")
-				indexRelPath, err := index.RelIndexPath(destPath)
-				if err != nil {
-					fmt.Println("Failed to parse path", err)
-					return
-				}
-
-				if urlPath == path.Clean(pack.Index.File) {
-					// Must be done here, to ensure all paths gain the lock at some point
-					refreshMutex.RLock()
-				} else if urlPath == packFileName { // Only need to compare name - already relative to pack.toml
-					if viper.GetBool("serve.refresh") {
-						// Get write lock, to do a refresh
-						refreshMutex.Lock()
-						// Reload pack and index (might have changed on disk)
-						err = doServeRefresh(&pack, &index)
-						refreshMutex.Unlock()
-						if err != nil {
-							fmt.Println("Failed to refresh pack", err)
-							w.WriteHeader(http.StatusInternalServerError)
-							_, _ = w.Write([]byte("Failed to refresh pack"))
-							return
-						}
-
-						// Release the write lock; this request takes a read lock below.
-					}
-					refreshMutex.RLock()
-				} else {
-					refreshMutex.RLock()
-					// Only allow indexed files
-					if _, found := index.Files[indexRelPath]; !found {
-						fmt.Printf("File not found: %s\n", destPath)
-						refreshMutex.RUnlock()
-						w.WriteHeader(404)
-						_, _ = w.Write([]byte("File not found"))
-						return
-					}
-				}
-				defer refreshMutex.RUnlock()
-
-				f, err := os.Open(destPath)
-				if err != nil {
-					fmt.Printf("Error reading file \"%s\": %s\n", destPath, err)
-					w.WriteHeader(404)
-					_, _ = w.Write([]byte("File not found"))
-					return
-				}
-				_, err = io.Copy(w, f)
-				err2 := f.Close()
-				if err == nil {
-					err = err2
-				}
-				if err != nil {
-					fmt.Printf("Error reading file \"%s\": %s\n", destPath, err)
-					w.WriteHeader(500)
-					_, _ = w.Write([]byte("Failed to read file"))
-					return
-				}
-			})
+			srv, err := newPackServer(pack, index, packFilePath, host, port, viper.GetBool("serve.refresh"))
+			if err != nil {
+				return err
+			}
+			mux.Handle("/", srv)
 		}
+
+		server := &http.Server{
+			Addr:              address,
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+
+		baseCtx := cmd.Context()
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		ctx, stop := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
 
 		fmt.Println("Running on " + address)
-		if err := http.ListenAndServe(address, mux); err != nil {
-			return fmt.Errorf("error running server: %w", err)
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- server.ListenAndServe()
+		}()
+
+		select {
+		case err := <-errCh:
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("error running server: %w", err)
+			}
+			return nil
+		case <-ctx.Done():
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := server.Shutdown(shutdownCtx); err != nil {
+				return fmt.Errorf("error shutting down server: %w", err)
+			}
+			if err := <-errCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("error running server: %w", err)
+			}
+			return nil
 		}
-		return nil
 	},
 }
 
